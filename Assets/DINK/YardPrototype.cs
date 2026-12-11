@@ -24,7 +24,20 @@ public sealed class YardPrototype : MonoBehaviour
     private float verticalSpeed;
     private float remaining;
     private int total;
+    public event System.Action<Vector3> CargoNoise;
+
     private bool blocked;
+    private float nextNoise;
+    private float nextInspection;
+
+    public void ApplyInspectionPenalty()
+    {
+        if (Finished || Time.time < nextInspection)
+            return;
+
+        nextInspection = Time.time + 2f;
+        remaining = Mathf.Max(0f, remaining - 5f);
+    }
     private bool Finished => total >= quota || remaining <= 0f;
 
     private void Awake()
@@ -107,9 +120,14 @@ public sealed class YardPrototype : MonoBehaviour
         float targetSpeed = input.y * (input.y < 0f ? 3f : 7f) * load;
         speed = Mathf.MoveTowards(speed, targetSpeed, 12f * load * dt);
         Vector3 travel = transform.forward * (speed * dt);
-        if (CargoHitsWall(travel))
+        if (travel.sqrMagnitude > 0f && CargoHitsWall(travel))
         {
             blocked = true;
+            if (Time.time >= nextNoise)
+            {
+                nextNoise = Time.time + 0.8f;
+                CargoNoise?.Invoke(cargoAnchor.position);
+            }
             travel = Vector3.zero;
             speed = 0f;
         }
@@ -143,7 +161,7 @@ public sealed class YardPrototype : MonoBehaviour
         float bestDistance = 3.2f;
         foreach (PrototypeScrap scrap in FindObjectsByType<PrototypeScrap>(FindObjectsSortMode.None))
         {
-            if (cargo.Contains(scrap))
+            if (!scrap.IsAvailable)
                 continue;
 
             Vector3 offset = scrap.transform.position - cargoAnchor.position;
@@ -185,6 +203,8 @@ public sealed class YardPrototype : MonoBehaviour
         scrap.Body.detectCollisions = true;
         scrap.Body.isKinematic = false;
         scrap.Body.linearVelocity = transform.forward * (speed * 0.4f);
+        scrap.MarkDropped();
+        CargoNoise?.Invoke(scrap.transform.position);
     }
 
     private void SellCargo()
@@ -223,9 +243,12 @@ public sealed class YardPrototype : MonoBehaviour
         GUILayout.Label("WASD Sur   E Cek   Q Birak   SPACE Zipla   R Tekrar");
         if (Finished)
             GUILayout.Label(total >= quota ? "Vardiya tamamlandi. R ile tekrar oyna." : "Sure doldu. R ile tekrar dene.");
+        else if (Time.time < nextInspection)
+            GUILayout.Label("Denetci yakaladi. 5 saniye kaybettin.");
         else if (blocked)
             GUILayout.Label("Yuk gecide takildi. Q ile son parcayi birak.");
         GUILayout.EndArea();
     }
 }
+
 
