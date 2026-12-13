@@ -27,13 +27,110 @@ public sealed class YardRobot : MonoBehaviour
     private float deadline;
     private int waypoint;
 
-    private void Awake() => agent = GetComponent<NavMeshAgent>();
+    private AudioSource warningSource;
+    private AudioClip warningClip;
+    private GameObject scrapMarker;
+    private Material markerBackground;
+    private Material markerYellow;
+    private float noticeUntil;
+
+    public bool ShowsScrapNotice => role == Role.Scavenger && Time.time < noticeUntil;
+
+    private void Awake()
+    {
+        agent = GetComponent<NavMeshAgent>();
+        if (role == Role.Scavenger)
+        {
+            CreateScrapMarker();
+            return;
+        }
+
+        warningSource = gameObject.AddComponent<AudioSource>();
+        warningSource.playOnAwake = false;
+        warningSource.spatialBlend = 0.7f;
+        warningSource.volume = 0.5f;
+        warningClip = CreateWarningClip();
+        warningSource.clip = warningClip;
+    }
+
+    private void OnDestroy()
+    {
+        if (warningClip != null)
+            Destroy(warningClip);
+
+        if (markerBackground != null)
+            Destroy(markerBackground);
+        if (markerYellow != null)
+            Destroy(markerYellow);
+    }
+
+    private static AudioClip CreateWarningClip()
+    {
+        const int sampleRate = 22050;
+        var samples = new float[sampleRate * 3 / 10];
+        for (int i = 0; i < samples.Length; i++)
+        {
+            float time = (float)i / sampleRate;
+            float pulseTime = time < 0.11f ? time : time - 0.15f;
+            if (pulseTime < 0f || pulseTime >= 0.11f)
+                continue;
+
+            float envelope = Mathf.Clamp01(pulseTime / 0.01f) *
+                Mathf.Clamp01((0.11f - pulseTime) / 0.025f);
+            float frequency = time < 0.11f ? 780f : 1040f;
+            samples[i] = 0.35f * envelope * Mathf.Sin(2f * Mathf.PI * frequency * pulseTime);
+        }
+
+        AudioClip clip = AudioClip.Create("Inspector warning", samples.Length, 1, sampleRate, false);
+        clip.SetData(samples, 0);
+        return clip;
+    }
+
+    private void CreateScrapMarker()
+    {
+        scrapMarker = new GameObject("Scrap Notice");
+        scrapMarker.transform.SetParent(transform, false);
+        scrapMarker.transform.localPosition = new Vector3(0f, 1.85f, 0f);
+
+        Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
+        markerBackground = new Material(shader) { color = new Color(0.06f, 0.08f, 0.12f) };
+        markerYellow = new Material(shader) { color = new Color(1f, 0.85f, 0.02f) };
+        AddMarkerPart("Background", Vector3.zero, new Vector3(0.64f, 0.78f, 0.06f), markerBackground);
+        AddMarkerPart("Bar", new Vector3(0f, 0.11f, -0.055f), new Vector3(0.12f, 0.34f, 0.04f), markerYellow);
+        AddMarkerPart("Dot", new Vector3(0f, -0.17f, -0.055f), new Vector3(0.12f, 0.12f, 0.04f), markerYellow);
+        scrapMarker.SetActive(false);
+    }
+
+    private void AddMarkerPart(string partName, Vector3 position, Vector3 size, Material material)
+    {
+        var part = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        part.name = partName;
+        part.transform.SetParent(scrapMarker.transform, false);
+        part.transform.localPosition = position;
+        part.transform.localScale = size;
+        part.GetComponent<Renderer>().sharedMaterial = material;
+        var collider = part.GetComponent<Collider>();
+        collider.enabled = false;
+        Destroy(collider);
+    }
+
+    private void LateUpdate()
+    {
+        if (scrapMarker == null)
+            return;
+
+        scrapMarker.SetActive(ShowsScrapNotice);
+        if (ShowsScrapNotice && rover.followCamera != null)
+            scrapMarker.transform.rotation = rover.followCamera.transform.rotation;
+    }
+
     private void OnEnable() => rover.CargoNoise += Hear;
     private void OnDisable() => rover.CargoNoise -= Hear;
 
     private void Hear(Vector3 position)
     {
-        if ((position - transform.position).sqrMagnitude <= hearingRange * hearingRange)
+        float effectiveRange = hearingRange * WorkshopProgress.NoiseRangeMultiplier;
+        if ((position - transform.position).sqrMagnitude <= effectiveRange * effectiveRange)
             heardPosition = position;
     }
 
@@ -64,8 +161,9 @@ public sealed class YardRobot : MonoBehaviour
             lastKnownPosition = rover.transform.position;
             CurrentState = State.Pursue;
             GoTo(lastKnownPosition);
-            if (Vector3.Distance(transform.position, lastKnownPosition) < 1.4f)
-                rover.ApplyInspectionPenalty();
+            if (Vector3.Distance(transform.position, lastKnownPosition) < 1.4f &&
+                rover.ApplyInspectionPenalty())
+                warningSource.Play();
             heardPosition = null;
             return;
         }
@@ -134,6 +232,7 @@ public sealed class YardRobot : MonoBehaviour
             {
                 targetScrap = scrap;
                 CurrentState = State.Collect;
+                noticeUntil = Time.time + 2.5f;
                 deadline = Time.time + 9f;
                 return;
             }
@@ -186,5 +285,7 @@ public sealed class YardRobot : MonoBehaviour
     private bool Arrived() => !agent.pathPending &&
         agent.remainingDistance <= agent.stoppingDistance + 0.2f;
 }
+
+
 
 

@@ -8,7 +8,7 @@ TagManager:
   - Default
   - TransparentFX
   - Ignore Raycast
-  - 
+  - Yard Obstacles
   - Water
   - UI
   - 
@@ -35,7 +35,7 @@ TagManager:
   - 
   - 
   - 
-  - 
+  - Camera Obstacles
   - 
   m_SortingLayers:
   - name: Default
